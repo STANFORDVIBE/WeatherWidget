@@ -18,12 +18,14 @@ namespace WeatherWidget
         readonly WeatherCache cache;
         readonly int retryDelayMs, metDelayMs, totalTimeoutMs;
         readonly Dictionary<string, int> offsets = new Dictionary<string, int>();   // известные часовые пояса городов
+        volatile int omHost;   // номер адреса Open-Meteo в ForecastHosts, который ответил последним
 
         // Источник не ответил ни с одной попытки: «Open-Meteo, Омск: …» (виджет пишет это в error.log).
         // Та же ошибка того же источника — не чаще раза в FailRepeat, чтобы журнал не разрастался без связи.
         // Вызывается из фонового потока.
         public Action<string> Failed;
         public static readonly TimeSpan FailRepeat = TimeSpan.FromMinutes(10);
+        const int MaxWhy = 300;
         readonly Dictionary<string, DateTime> reported = new Dictionary<string, DateTime>();   // ошибка → когда сообщили
 
         public WeatherService(Func<string, string> download, WeatherCache cache, int retryDelayMs)
@@ -102,10 +104,19 @@ namespace WeatherWidget
             return old;
         }
 
+        // Адреса Open-Meteo по очереди, начиная с того, что ответил последним: если основной заблокирован,
+        // в следующий раз не ждём его таймаут, а сразу идём на запасной
         WeatherData TryOpenMeteo(City c)
         {
-            string url = OpenMeteo.ForecastUrl(c);
-            return Retry(OpenMeteo.Name, c, 2, delegate { return OpenMeteo.ParseForecast(c, download(url)); });
+            string[] hosts = OpenMeteo.ForecastHosts;
+            int start = omHost;
+            return Retry(OpenMeteo.Name, c, hosts.Length, delegate(int i)
+            {
+                int h = (start + i) % hosts.Length;
+                WeatherData d = OpenMeteo.ParseForecast(c, download(OpenMeteo.ForecastUrl(c, hosts[h])));
+                omHost = h;
+                return d;
+            });
         }
 
         WeatherData TryMetNo(City c)
@@ -125,12 +136,13 @@ namespace WeatherWidget
             return MetNo.EstimateUtcOffset(c.Lon);
         }
 
-        WeatherData Retry(string source, City c, int attempts, Func<WeatherData> f)
+        // f получает номер попытки
+        WeatherData Retry(string source, City c, int attempts, Func<int, WeatherData> f)
         {
             Exception last = null;
             for (int i = 0; i < attempts; i++)
             {
-                try { return f(); }
+                try { return f(i); }
                 catch (Exception e)
                 {
                     last = e;
@@ -146,6 +158,8 @@ namespace WeatherWidget
             Action<string> failed = Failed;
             if (failed == null || e == null) return;
             string why = e.GetType().Name + ": " + e.Message;
+            // ошибка разбора JSON несёт в сообщении весь ответ (десятки КБ) — в журнал только начало
+            if (why.Length > MaxWhy) why = why.Substring(0, MaxWhy) + "…";
             string key = source + "|" + why;   // без города: в «динамической погоде» города меняются каждые 45 с
             DateTime now = DateTime.UtcNow;
             lock (reported)

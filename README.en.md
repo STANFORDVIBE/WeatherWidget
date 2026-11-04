@@ -25,7 +25,8 @@ click **"More info" → "Run anyway"**.
 - "Dynamic weather" — 100 world cities in rotation (double-click the card).
 - Transparent background, 60–250% scale by dragging a corner, crisp at any display scale.
 - Russian and English, °C or °F — switch in the menu without restarting.
-- Shows the last data when offline; has a backup weather source.
+- Shows the last data when offline; has a backup weather source and fallback Open-Meteo addresses
+  in case the main one is blocked by your ISP.
 - One-click updates from the menu; installs only versions signed by the author.
 - Tray icon, start with Windows, fresh weather after sleep.
 

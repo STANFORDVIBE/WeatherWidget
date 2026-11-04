@@ -47,6 +47,7 @@ namespace WeatherWidget.Tests
             Run("MET Norway: разбор прогноза", MetNoParse);
             Run("Кэш погоды", Cache);
             Run("Цепочка источников: Open-Meteo → MET Norway → кэш", ServiceFallback);
+            Run("Основной адрес Open-Meteo заблокирован — запасной", OpenMeteoMirror);
             Run("Медленная сеть: источники наперегонки", SlowNetwork);
             Run("Опоздавший ответ Open-Meteo подставляется", LateAnswer);
             Run("Сбои источников — в журнал", SourceFailures);
@@ -426,7 +427,7 @@ namespace WeatherWidget.Tests
             }
             Eq(0, OpenMeteo.ParseSearch(Fixture("search-empty.json")).Count, "ничего не найдено");
             Check(OpenMeteo.SearchUrl("Нью-Йорк").EndsWith("name=%D0%9D%D1%8C%D1%8E-%D0%99%D0%BE%D1%80%D0%BA"), "запрос кодируется в URL");
-            Check(OpenMeteo.ForecastUrl(Cities.World[0]).Contains("latitude=34.0522&longitude=-118.2437"), "координаты в URL — с точкой");
+            Check(OpenMeteo.ForecastUrl(Cities.World[0], "api.open-meteo.com").StartsWith("https://api.open-meteo.com/v1/forecast?latitude=34.0522&longitude=-118.2437"), "координаты в URL — с точкой");
         }
 
         static void CityLists()
@@ -676,7 +677,7 @@ namespace WeatherWidget.Tests
             d = svc.Get(moscow);
             Check(d != null && d.Source == MetNo.Name && !d.Stale, "Open-Meteo упал — MET Norway");
             Eq(10800, d != null ? d.UtcOffset : 0, "часовой пояс для MET — последний известный от Open-Meteo");
-            Eq(3, omCalls, "Open-Meteo — повтор при сбое (1 + 2 попытки)");
+            Eq(1 + OpenMeteo.ForecastHosts.Length, omCalls, "Open-Meteo — при сбое пробуем каждый адрес");
 
             metUp = false;
             d = svc.Get(moscow);
@@ -706,6 +707,45 @@ namespace WeatherWidget.Tests
             Eq(10800, spb != null ? spb.UtcOffset : 0, "пояс из кэша");
             WeatherData la = restarted.Get(Cities.World[0]);
             Eq(-8 * 3600, la != null ? la.UtcOffset : 0, "пояс по долготе, если ничего не известно");
+            Directory.Delete(dir, true);
+        }
+
+        // Без VPN основной адрес Open-Meteo бывает заблокирован, а соседние серверы отвечают тем же прогнозом
+        static void OpenMeteoMirror()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "WeatherWidget.Tests", Guid.NewGuid().ToString("N"));
+            string omJson = Fixture("forecast.json");
+            List<string> down = new List<string> { "api.open-meteo.com" };
+            List<string> calls = new List<string>();
+            Func<string, string> net = delegate (string url)
+            {
+                string host = new Uri(url).Host;
+                lock (calls) calls.Add(host);
+                if (down.Contains(host)) throw new System.Net.WebException("Время ожидания операции истекло");
+                if (host.EndsWith("open-meteo.com")) return omJson;
+                throw new System.Net.WebException("нет связи");
+            };
+            WeatherService svc = new WeatherService(net, new WeatherCache(dir), 0);
+
+            WeatherData d = svc.Get(Moscow);
+            Check(d != null && d.Source == OpenMeteo.Name && !d.Stale, "основной заблокирован — данные Open-Meteo с запасного адреса");
+            Eq("api.open-meteo.com," + OpenMeteo.ForecastHosts[1], string.Join(",", calls.ToArray()), "сначала основной, потом запасной");
+
+            calls.Clear();
+            svc.Get(Spb);
+            Eq(OpenMeteo.ForecastHosts[1], string.Join(",", calls.ToArray()), "в следующий раз — сразу запасной, без ожидания основного");
+
+            // запасные перестали отвечать, а основной ожил (включили VPN) — по кругу дошли до него и запомнили
+            down.Clear();
+            down.Add(OpenMeteo.ForecastHosts[1]);
+            down.Add(OpenMeteo.ForecastHosts[2]);
+            calls.Clear();
+            d = svc.Get(Moscow);
+            Check(d != null && d.Source == OpenMeteo.Name, "основной снова работает — данные с него");
+            Eq(OpenMeteo.ForecastHosts[1] + "," + OpenMeteo.ForecastHosts[2] + ",api.open-meteo.com", string.Join(",", calls.ToArray()), "запасные по кругу, потом основной");
+            calls.Clear();
+            svc.Get(Spb);
+            Eq("api.open-meteo.com", string.Join(",", calls.ToArray()), "дальше — снова основной");
             Directory.Delete(dir, true);
         }
 
@@ -740,6 +780,21 @@ namespace WeatherWidget.Tests
             metUp = false;
             svc.Get(Moscow);
             Check(log.Count == 3 && log[2].StartsWith("MET Norway, Москва: WebException: нет связи"), "сбой запасного источника — тоже");
+
+            // обрыв связи посреди ответа: ошибка разбора несёт весь JSON — в журнал только начало
+            metUp = true;
+            string metJson = Fixture("metno.json");
+            Func<string, string> cut = delegate (string url)
+            {
+                if (url.Contains("open-meteo")) throw new System.Net.WebException(omError);
+                return metJson.Substring(0, metJson.Length - 10);
+            };
+            WeatherService svc2 = new WeatherService(cut, new WeatherCache(dir), 0);
+            List<string> log2 = new List<string>();
+            svc2.Failed = delegate(string m) { lock (log2) log2.Add(m); };
+            svc2.Get(Moscow);
+            string metLine = log2.Find(delegate(string m) { return m.StartsWith("MET Norway"); });
+            Check(metLine != null && metLine.Length < 400, "обрезанный ответ — короткая запись в журнале");
 
             svc.Failed = null;
             svc.Get(Spb);   // без журнала — не падает

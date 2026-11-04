@@ -20,9 +20,14 @@ namespace WeatherWidget
     {
         public const string Name = "Open-Meteo";
 
-        public static string ForecastUrl(City c)
+        // Основной адрес прогноза и запасные: соседние серверы Open-Meteo отдают тот же прогноз,
+        // а основной у части провайдеров (например, в России без VPN) заблокирован.
+        // shortcut: запасные адреса Open-Meteo не документирует — перестанут отвечать, останется MET Norway.
+        public static readonly string[] ForecastHosts = { "api.open-meteo.com", "historical-forecast-api.open-meteo.com", "previous-runs-api.open-meteo.com" };
+
+        public static string ForecastUrl(City c, string host)
         {
-            return "https://api.open-meteo.com/v1/forecast?latitude=" + c.Lat.ToString(CultureInfo.InvariantCulture) +
+            return "https://" + host + "/v1/forecast?latitude=" + c.Lat.ToString(CultureInfo.InvariantCulture) +
                 "&longitude=" + c.Lon.ToString(CultureInfo.InvariantCulture) +
                 "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day" +
                 "&hourly=temperature_2m,weather_code,precipitation_probability,is_day" +

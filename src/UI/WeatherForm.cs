@@ -417,9 +417,14 @@ namespace WeatherWidget
 
         void Fetch(City c) { Fetch(c, 0); }
 
+        // Номер последней загрузки. Ответ прежней не показываем: после сна загрузки две («проснулся» и «сеть
+        // вернулась»), и первая, начатая без сети, иначе затирала свежие данные второй копией из кэша («нет связи»)
+        int fetchSeq;
+
         void Fetch(City c, int delayMs)
         {
             if (c == null) return;
+            int seq = ++fetchSeq;
             target = c;
             loading = true;
             error = null;
@@ -431,7 +436,7 @@ namespace WeatherWidget
                 if (switching)
                 {
                     WeatherData old = weather.Cached(c);
-                    SafeInvoke(delegate { if (c == target && loading) ShowNow(c, old); });
+                    SafeInvoke(delegate { if (seq == fetchSeq && loading) ShowNow(c, old); });
                 }
                 if (delayMs > 0) Thread.Sleep(delayMs);
                 // Open-Meteo и MET Norway наперегонки, иначе кэш; опоздавший, но лучший ответ — следом.
@@ -439,9 +444,9 @@ namespace WeatherWidget
                 bool upgraded = false;   // только в потоке окна
                 WeatherData d = weather.Get(c, delegate(WeatherData better)
                 {
-                    SafeInvoke(delegate { upgraded = true; OnWeather(c, better); });
+                    SafeInvoke(delegate { upgraded = true; OnWeather(seq, better); });
                 });
-                SafeInvoke(delegate { if (!upgraded) OnWeather(c, d); });
+                SafeInvoke(delegate { if (!upgraded) OnWeather(seq, d); });
             });
         }
 
@@ -454,9 +459,11 @@ namespace WeatherWidget
             UpdateTrayText();
         }
 
-        void OnWeather(City c, WeatherData d)
+        void OnWeather(int seq, WeatherData d)
         {
-            if (c != target) return;   // пока грузилось, выбрали другой город
+            // пока грузилось, выбрали другой город, запустили загрузку заново или вернулись к выбору города
+            if (seq != fetchSeq || target == null) return;
+            City c = target;
             loading = false;
             if (d != null)
             {
