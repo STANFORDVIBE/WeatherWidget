@@ -38,6 +38,7 @@ namespace WeatherWidget
             this.retryDelayMs = retryDelayMs;
             this.metDelayMs = metDelayMs;
             this.totalTimeoutMs = totalTimeoutMs;
+            omHost = Math.Max(0, Array.IndexOf(OpenMeteo.ForecastHosts, cache.LoadHost()));
         }
 
         // Свежая погода, а если её не получить — кэш с пометкой Stale. null — нет ни того ни другого.
@@ -110,11 +111,12 @@ namespace WeatherWidget
         {
             string[] hosts = OpenMeteo.ForecastHosts;
             int start = omHost;
-            return Retry(OpenMeteo.Name, c, hosts.Length, delegate(int i)
+            // без паузы между попытками: следующая идёт на другой сервер
+            return Retry(OpenMeteo.Name, c, hosts.Length, 0, delegate(int i)
             {
                 int h = (start + i) % hosts.Length;
                 WeatherData d = OpenMeteo.ParseForecast(c, download(OpenMeteo.ForecastUrl(c, hosts[h])));
-                omHost = h;
+                if (h != omHost) { omHost = h; cache.SaveHost(hosts[h]); }
                 return d;
             });
         }
@@ -123,7 +125,7 @@ namespace WeatherWidget
         {
             string url = MetNo.ForecastUrl(c);
             int offset = KnownOffset(c);
-            return Retry(MetNo.Name, c, 2, delegate { return MetNo.ParseForecast(c, download(url), offset); });
+            return Retry(MetNo.Name, c, 2, retryDelayMs, delegate { return MetNo.ParseForecast(c, download(url), offset); });
         }
 
         // Часовой пояс для MET Norway: последний известный от Open-Meteo, из кэша, иначе оценка по долготе
@@ -137,7 +139,7 @@ namespace WeatherWidget
         }
 
         // f получает номер попытки
-        WeatherData Retry(string source, City c, int attempts, Func<int, WeatherData> f)
+        WeatherData Retry(string source, City c, int attempts, int delayMs, Func<int, WeatherData> f)
         {
             Exception last = null;
             for (int i = 0; i < attempts; i++)
@@ -146,7 +148,7 @@ namespace WeatherWidget
                 catch (Exception e)
                 {
                     last = e;
-                    if (i + 1 < attempts && retryDelayMs > 0) Thread.Sleep(retryDelayMs);
+                    if (i + 1 < attempts && delayMs > 0) Thread.Sleep(delayMs);
                 }
             }
             Report(source, c, last);

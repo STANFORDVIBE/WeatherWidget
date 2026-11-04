@@ -25,6 +25,21 @@ namespace WeatherWidget
             return Path.Combine(dir, c.Lat.ToString("0.00", Inv) + "_" + c.Lon.ToString("0.00", Inv) + ".txt");
         }
 
+        // Адрес Open-Meteo, который ответил последним, — чтобы после перезапуска не ждать заблокированный основной
+        string HostFile { get { return Path.Combine(dir, "openmeteo-host.txt"); } }
+
+        public string LoadHost()
+        {
+            try { return File.Exists(HostFile) ? File.ReadAllText(HostFile).Trim() : null; }
+            catch { return null; }
+        }
+
+        public void SaveHost(string host)
+        {
+            try { Directory.CreateDirectory(dir); File.WriteAllText(HostFile, host); }
+            catch { }
+        }
+
         public void Save(WeatherData d)
         {
             try

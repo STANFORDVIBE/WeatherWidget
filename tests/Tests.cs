@@ -735,6 +735,18 @@ namespace WeatherWidget.Tests
             svc.Get(Spb);
             Eq(OpenMeteo.ForecastHosts[1], string.Join(",", calls.ToArray()), "в следующий раз — сразу запасной, без ожидания основного");
 
+            calls.Clear();
+            new WeatherService(net, new WeatherCache(dir), 0).Get(Spb);
+            Eq(OpenMeteo.ForecastHosts[1], string.Join(",", calls.ToArray()), "после перезапуска — тоже сразу запасной");
+
+            // между адресами Open-Meteo не ждём: следующий — другой сервер
+            calls.Clear();
+            down.Add(OpenMeteo.ForecastHosts[1]);
+            System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+            d = new WeatherService(net, new WeatherCache(dir), 2000).Get(Spb);
+            Check(d != null && d.Source == OpenMeteo.Name && sw.ElapsedMilliseconds < 1000, "переход на другой адрес — без паузы (" + sw.ElapsedMilliseconds + " мс)");
+            down.Remove(OpenMeteo.ForecastHosts[1]);
+
             // запасные перестали отвечать, а основной ожил (включили VPN) — по кругу дошли до него и запомнили
             down.Clear();
             down.Add(OpenMeteo.ForecastHosts[1]);
