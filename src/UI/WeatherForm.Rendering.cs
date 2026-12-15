@@ -247,7 +247,7 @@ namespace WeatherWidget
                     g.DrawString(L.T("почасовой прогноз появится после обновления", "hourly forecast will appear after refresh"), fSmall, dim, new RectangleF(0, fy, W, HoursH), center);
                     return;
                 }
-                using (SolidBrush rain = new SolidBrush(Color.FromArgb(235, 175, 220, 255)))
+                using (SolidBrush rain = new SolidBrush(Color.FromArgb(208, 12, 38, 68)))
                 {
                     const float slotW = W / (float)HourSlots;
                     for (int i = 0; i < slots.Count; i++)
@@ -258,7 +258,11 @@ namespace WeatherWidget
                         WeatherIcons.Draw(g, h.Sky, !h.IsDay, x, fy + 34, 0.24f, phase);
                         g.DrawString(Format.Deg(h.Temp), fHourTemp, Brushes.White, new RectangleF(x - slotW / 2, fy + 48, slotW, 18), center);
                         if (h.Precip >= 20)
-                            g.DrawString(h.Precip + "%", fSmall, rain, new RectangleF(x - slotW / 2, fy + 64, slotW, 15), center);
+                        {
+                            var badge = new RectangleF(x - 17, fy + 64, 34, 15);
+                            g.FillRectangle(rain, badge);
+                            g.DrawString(h.Precip + "%", fSmall, Brushes.White, badge, center);
+                        }
                     }
                 }
             }

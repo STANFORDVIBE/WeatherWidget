@@ -25,6 +25,31 @@ namespace WeatherWidget
             return Path.Combine(dir, c.Lat.ToString("0.00", Inv) + "_" + c.Lon.ToString("0.00", Inv) + ".txt");
         }
 
+        // Резервный прогноз не должен затирать точное смещение от Open-Meteo.
+        public int? LoadOffset(City c)
+        {
+            try
+            {
+                int value;
+                if (int.TryParse(File.ReadAllText(FileFor(c) + ".offset"), NumberStyles.Integer, Inv, out value)
+                    && value >= -12 * 3600 && value <= 14 * 3600) return value;
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            return null;
+        }
+
+        public void SaveOffset(City c, int offset)
+        {
+            try
+            {
+                Directory.CreateDirectory(dir);
+                SafeFile.WriteAllLines(FileFor(c) + ".offset", new[] { offset.ToString(Inv) });
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
         // Адрес Open-Meteo, который ответил последним, — чтобы после перезапуска не ждать заблокированный основной
         string HostFile { get { return Path.Combine(dir, "openmeteo-host.txt"); } }
 

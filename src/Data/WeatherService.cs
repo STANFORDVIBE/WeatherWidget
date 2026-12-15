@@ -86,7 +86,11 @@ namespace WeatherWidget
         void Accept(City c, WeatherData d)
         {
             d.FetchedUtc = DateTime.UtcNow;
-            if (d.Source == OpenMeteo.Name) lock (offsets) offsets[Key(c)] = d.UtcOffset;
+            if (d.Source == OpenMeteo.Name)
+            {
+                lock (offsets) offsets[Key(c)] = d.UtcOffset;
+                cache.SaveOffset(c, d.UtcOffset);
+            }
             cache.Save(d);
         }
 
@@ -133,9 +137,15 @@ namespace WeatherWidget
         {
             int o;
             lock (offsets) if (offsets.TryGetValue(Key(c), out o)) return o;
+            int? saved = cache.LoadOffset(c);
+            if (saved.HasValue) return saved.Value;
             WeatherData old = cache.Load(c, TimeSpan.MaxValue);
-            if (old != null && old.Source == OpenMeteo.Name) return old.UtcOffset;
-            return MetNo.EstimateUtcOffset(c.Lon);
+            if (old != null && old.Source == OpenMeteo.Name)
+            {
+                cache.SaveOffset(c, old.UtcOffset);
+                return old.UtcOffset;
+            }
+            return KnownCities.FixedOffset(c) ?? MetNo.EstimateUtcOffset(c.Lon);
         }
 
         // f получает номер попытки

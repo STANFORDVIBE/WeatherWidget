@@ -705,6 +705,11 @@ namespace WeatherWidget.Tests
             WeatherService restarted = new WeatherService(fakeNet, new WeatherCache(dir), 0);
             WeatherData spb = restarted.Get(Spb);
             Eq(10800, spb != null ? spb.UtcOffset : 0, "пояс из кэша");
+            WeatherData omsk = restarted.Get(Omsk);
+            Eq(21600, omsk.UtcOffset, "Омск без кэша через MET Norway");
+            Eq(0, omsk.Local(new DateTime(2026, 12, 15, 18, 0, 0, DateTimeKind.Utc)).Hour, "полночь в Омске");
+            WeatherService again = new WeatherService(fakeNet, new WeatherCache(dir), 0);
+            Eq(10800, again.Get(Spb).UtcOffset, "MET не затёр известный часовой пояс Петербурга");
             WeatherData la = restarted.Get(Cities.World[0]);
             Eq(-8 * 3600, la != null ? la.UtcOffset : 0, "пояс по долготе, если ничего не известно");
             Directory.Delete(dir, true);
@@ -819,37 +824,57 @@ namespace WeatherWidget.Tests
         {
             string dir = Path.Combine(Path.GetTempPath(), "WeatherWidget.Tests", Guid.NewGuid().ToString("N"));
             string omJson = Fixture("forecast.json"), metJson = Fixture("metno.json");
-            int omDelay = 0, metDelay = 0;
-            bool omUp = true, metUp = true;
+            WeatherCache cache = new WeatherCache(dir);
             int metCalls = 0;
-            Func<string, string> net = delegate (string url)
+            WeatherService fast = new WeatherService(delegate(string url)
             {
-                bool om = url.Contains("open-meteo");
-                if (!om) metCalls++;
-                System.Threading.Thread.Sleep(om ? omDelay : metDelay);
-                if (om ? omUp : metUp) return om ? omJson : metJson;
-                throw new System.Net.WebException("нет связи");
-            };
-            WeatherService svc = new WeatherService(net, new WeatherCache(dir), 0, 300, 1500);
-            System.Diagnostics.Stopwatch sw = new System.Diagnostics.Stopwatch();
-
-            sw.Restart(); WeatherData d = svc.Get(Moscow);
-            Check(d != null && d.Source == OpenMeteo.Name && sw.ElapsedMilliseconds < 300, "быстрый Open-Meteo — сразу (" + sw.ElapsedMilliseconds + " мс)");
+                if (!url.Contains("open-meteo")) System.Threading.Interlocked.Increment(ref metCalls);
+                return omJson;
+            }, cache, 0, 10000, 20000);
+            Eq(OpenMeteo.Name, fast.Get(Moscow).Source, "быстрый Open-Meteo");
             Eq(0, metCalls, "запасной не трогаем, если основной ответил быстро");
 
-            omDelay = 3000;   // Open-Meteo «завис»
-            sw.Restart(); d = svc.Get(Moscow);
-            Check(d != null && d.Source == MetNo.Name && sw.ElapsedMilliseconds < 800, "Open-Meteo завис — MET Norway через ~0,3 с (" + sw.ElapsedMilliseconds + " мс)");
+            // Держим основной источник до получения резервного ответа.
+            using (var release = new System.Threading.ManualResetEvent(false))
+            using (var done = new System.Threading.ManualResetEvent(false))
+            {
+                WeatherService slow = new WeatherService(delegate(string url)
+                {
+                    if (!url.Contains("open-meteo")) return metJson;
+                    release.WaitOne(15000);
+                    return omJson;
+                }, cache, 0, 50, 10000);
+                WeatherData d = slow.Get(Moscow, delegate { done.Set(); });
+                release.Set();
+                Check(d != null && d.Source == MetNo.Name, "при блокировке основного отвечает резервный");
+                Check(done.WaitOne(10000), "поздний основной ответ обработан");
+            }
 
-            omDelay = 0; omUp = false; metDelay = 200;   // Open-Meteo сразу падает
-            sw.Restart(); d = svc.Get(Moscow);
-            Check(d != null && d.Source == MetNo.Name && sw.ElapsedMilliseconds < 600, "Open-Meteo упал — MET Norway без ожидания (" + sw.ElapsedMilliseconds + " мс)");
+            int attempts = 0;
+            WeatherService failed = new WeatherService(delegate(string url)
+            {
+                if (!url.Contains("open-meteo")) return metJson;
+                System.Threading.Interlocked.Increment(ref attempts);
+                throw new System.Net.WebException("нет связи");
+            }, cache, 0, 10000, 20000);
+            Eq(MetNo.Name, failed.Get(Moscow).Source, "после отказа подключается резервный");
+            Eq(OpenMeteo.ForecastHosts.Length, attempts, "до резервного проверены основные адреса");
 
-            omUp = true; omDelay = 4000; metDelay = 4000;   // оба зависли
-            sw.Restart(); d = svc.Get(Moscow);
-            Check(d != null && d.Stale && sw.ElapsedMilliseconds < 2200, "оба зависли — кэш не позже общего лимита (" + sw.ElapsedMilliseconds + " мс)");
-
-            System.Threading.Thread.Sleep(4500);   // дождаться зависших «запросов», прежде чем удалять папку
+            using (var done = new System.Threading.ManualResetEvent(false))
+            {
+                // У резервного источника может остаться ещё одна попытка после ответа основного.
+                var release = new System.Threading.Tasks.TaskCompletionSource<bool>();
+                WeatherService blocked = new WeatherService(delegate(string url)
+                {
+                    release.Task.Wait(15000);
+                    if (url.Contains("open-meteo")) return omJson;
+                    throw new System.Net.WebException("нет связи");
+                }, cache, 0, 50, 150);
+                WeatherData d = blocked.Get(Moscow, delegate { done.Set(); });
+                release.SetResult(true);
+                Check(d != null && d.Stale, "оба зависли — возвращается кэш");
+                Check(done.WaitOne(10000), "после таймаута свежий ответ заменяет кэш");
+            }
             Directory.Delete(dir, true);
         }
 

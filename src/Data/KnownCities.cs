@@ -26,6 +26,19 @@ namespace WeatherWidget
         static readonly object sync = new object();
         static List<KnownCity> all;
 
+        // Фиксированные смещения в секундах для городов без сезонного перевода часов.
+        // Старые сохранённые города без GeoNames ID сопоставляем по координатам.
+        public static int? FixedOffset(City city)
+        {
+            foreach (KnownCity c in All)
+            {
+                if (c.Id != 1496153) continue; // Омск
+                if (city.Id == c.Id || (Math.Abs(city.Lat - c.Lat) < 0.06 && Math.Abs(city.Lon - c.Lon) < 0.08))
+                    return 6 * 3600;
+            }
+            return null;
+        }
+
         // Читается один раз, при первом поиске
         public static List<KnownCity> All
         {
